@@ -6,11 +6,15 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   useEffect,
+  useRef,
   useState,
+  useSyncExternalStore,
   useTransition,
   type MouseEvent,
 } from 'react';
 import { toast } from 'sonner';
+
+const subscribeToHydration = () => () => {};
 
 export default function Header() {
   const pathname = usePathname();
@@ -18,39 +22,37 @@ export default function Header() {
   const router = useRouter();
   const { user, logout, loading, verificationError } = useAuth();
 
+  const hydrated = useSyncExternalStore(subscribeToHydration, () => true, () => false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const drawerRef = useRef<HTMLDialogElement>(null);
+  const previousPath = useRef(pathname);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   // The active debate page already provides the debate flow and its controls.
   const isDebatePage = pathname === '/video' || pathname.startsWith('/video/');
 
-  // Close sidebar on route change
   useEffect(() => {
-    startTransition(() => {
-      setSidebarOpen(false);
-    });
+    if (previousPath.current === pathname) return;
+    previousPath.current = pathname;
+    startTransition(() => setSidebarOpen(false));
   }, [pathname]);
 
-  // Allow closing the mobile drawer from the keyboard.
   useEffect(() => {
-    if (!sidebarOpen) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSidebarOpen(false);
-    };
-    document.addEventListener('keydown', closeOnEscape);
-    return () => document.removeEventListener('keydown', closeOnEscape);
+    const drawer = drawerRef.current;
+    if (sidebarOpen && drawer && !drawer.open) drawer.showModal();
+    if (!sidebarOpen && drawer?.open) drawer.close();
   }, [sidebarOpen]);
 
-  // Lock body scroll when sidebar is open
   useEffect(() => {
-    document.body.style.overflow = sidebarOpen ? 'hidden' : '';
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [sidebarOpen]);
+    const desktop = window.matchMedia('(min-width: 768px)');
+    const closeOnDesktop = () => { if (desktop.matches) setSidebarOpen(false); };
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => desktop.removeEventListener('change', closeOnDesktop);
+  }, []);
 
   const handleLogout = (e: MouseEvent<HTMLElement>) => {
     e.preventDefault();
+    if (drawerRef.current?.open) drawerRef.current.close();
     setSidebarOpen(false);
     setLogoutOpen(true);
   };
@@ -149,11 +151,17 @@ export default function Header() {
 
           {/* Mobile Hamburger */}
           <button
-            onClick={() => setSidebarOpen(true)}
+            type="button"
+            disabled={!hydrated}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              setSidebarOpen(true);
+            }}
             className="pressable flex size-11 items-center justify-center rounded-xl text-white/80 transition-colors hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-primary/40 md:hidden"
             aria-label="Open menu"
             aria-expanded={sidebarOpen}
             aria-controls="mobile-navigation"
+            aria-haspopup="dialog"
           >
             <Menu size={22} />
           </button>
@@ -173,26 +181,18 @@ export default function Header() {
           </div>
         </div>
       )}
-      {/* ── Mobile Sidebar ── */}
-
-      {/* Backdrop */}
-      <div
-        onClick={() => setSidebarOpen(false)}
-        className={`fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm transition-opacity duration-200 ease-out md:hidden
-          ${sidebarOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
-      />
-
-      {/* Drawer — spring easing */}
-      <aside
+      <dialog
+        ref={drawerRef}
         id="mobile-navigation"
         aria-label="Mobile navigation"
-        aria-hidden={!sidebarOpen}
-        inert={!sidebarOpen}
-        className={`fixed top-0 right-0 z-[70] flex h-dvh w-[min(320px,calc(100vw-2rem))] flex-col
-                    border-l border-white/[0.08] bg-[#0a1210]/95 backdrop-blur-xl
-                    shadow-[-8px_0_40px_rgba(0,0,0,0.5)]
-                    transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] md:hidden
-          ${sidebarOpen ? 'translate-x-0' : 'translate-x-full'}`}
+        onCancel={(event) => { event.preventDefault(); setSidebarOpen(false); }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget &&
+              event.clientX < event.currentTarget.getBoundingClientRect().left) {
+            setSidebarOpen(false);
+          }
+        }}
+        className="mobile-navigation fixed inset-y-0 right-0 left-auto m-0 h-dvh max-h-none w-[min(320px,calc(100vw-2rem))] max-w-none flex-col overflow-hidden border-l border-white/[0.08] bg-[#0a1210] p-0 text-white shadow-2xl open:flex md:hidden"
       >
         {/* Sidebar Header */}
         <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-4">
@@ -218,7 +218,7 @@ export default function Header() {
         </nav>
 
         {/* Bottom actions */}
-        <div className="border-t border-white/[0.06] px-3 pt-3 pb-6">
+        <div className="border-t border-white/[0.06] px-3 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
           {loading || verificationError ? (
             <span role="status" className="block px-4 py-3 text-center text-sm text-white/60">Checking session…</span>
           ) : user ? (
@@ -231,6 +231,7 @@ export default function Header() {
           ) : (
             <Link
               href="/login"
+              onClick={() => setSidebarOpen(false)}
               className="pressable flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary px-3 py-2.5 font-bold text-[#06231e] transition-colors hover:bg-primary-hover"
             >
               Login
@@ -241,7 +242,7 @@ export default function Header() {
             Islamic Debate Platform
           </p>
         </div>
-      </aside>
+      </dialog>
     </>
   );
 }

@@ -42,3 +42,29 @@ it('supports keyboard navigation and selects the highlighted option', () => {
   expect(onChange).toHaveBeenCalledWith('ur');
   expect(trigger.textContent).toContain('Urdu');
 });
+
+it('keeps focus on the trigger and handles Escape before a parent overlay', () => {
+  const onEscape = vi.fn();
+  const onChange = vi.fn();
+  render(<div onKeyDown={onEscape}>
+    <AppSelect aria-label="Language" defaultValue="" onChange={onChange}>
+      <option value="" disabled>Select language</option>
+      <option value="en">English</option>
+      <option value="ur">Urdu</option>
+    </AppSelect>
+  </div>);
+  const trigger = screen.getByRole('combobox');
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.keyDown(trigger, { key: 'End' });
+  expect(screen.getByRole('option', { name: 'Urdu' }).id)
+    .toBe(trigger.getAttribute('aria-activedescendant'));
+  expect(document.activeElement).toBe(trigger);
+  onEscape.mockClear();
+  fireEvent.keyDown(trigger, { key: 'Escape' });
+  expect(onEscape).not.toHaveBeenCalled();
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  expect(onChange).not.toHaveBeenCalled();
+});

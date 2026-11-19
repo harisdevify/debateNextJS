@@ -30,11 +30,19 @@ test('authenticated mobile setup keeps controls usable without horizontal scroll
 test('mobile navigation opens, supports Escape, and never exposes desktop-only controls', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 });
   await page.goto('/');
-  const open = page.getByRole('button', { name: 'Open menu' });
+  const open = page.locator('button[aria-controls="mobile-navigation"]');
   await open.click();
   await expect(open).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('button', { name: 'Close menu' })).toBeVisible();
+  const drawer = page.getByRole('dialog', { name: 'Mobile navigation' });
+  await expect(drawer.getByRole('button', { name: 'Close menu' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(drawer.getByRole('link', { name: 'Home', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(open).toHaveAttribute('aria-expanded', 'false');
+  await expect(open).toBeFocused();
+  await expect(drawer).toHaveCount(0);
+  await open.click();
+  await page.setViewportSize({ width: 1024, height: 740 });
+  await expect(drawer).toHaveCount(0);
   await assertNoHorizontalOverflow(page);
 });

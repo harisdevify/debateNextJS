@@ -1,4 +1,5 @@
 import type { INestApplication } from "@nestjs/common";
+import { JwtService } from "@nestjs/jwt";
 import { Test } from "@nestjs/testing";
 import type { AddressInfo } from "node:net";
 import { io, type Socket } from "socket.io-client";
@@ -102,6 +103,9 @@ describe("Debate API (e2e)", () => {
       expect(issued.headers["cache-control"]).toBe("no-store");
       expect(typeof issued.body.ticket).toBe("string");
       expect(issued.body.ticket.split(".")).toHaveLength(3);
+      await http.get("/api/v1/auth/me")
+        .set("Cookie", `accessToken=${issued.body.ticket}`)
+        .expect(401);
 
       const ticketSocket = io(baseUrl, {
         transports: ["websocket"],
@@ -435,6 +439,54 @@ describe("Debate API (e2e)", () => {
       await expect(connect("accessToken=garbage")).rejects.toThrow(
         "Not authenticated",
       );
+    });
+
+    it("disconnects a ticket-authenticated socket when its parent login expires", async () => {
+      const { user } = await loginAs();
+      const account = await prisma.user.findUniqueOrThrow({ where: { email: user.email } });
+      const token = await app.get(JwtService).signAsync(
+        { id: account.id },
+        { secret: process.env.JWT_SECRET, expiresIn: 3 },
+      );
+      const issued = await http.get("/api/v1/auth/socket-ticket")
+        .set("Cookie", `accessToken=${token}`)
+        .expect(200);
+      const socket = io(baseUrl, {
+        transports: ["websocket"],
+        reconnection: false,
+        auth: { ticket: issued.body.ticket },
+        autoConnect: false,
+      });
+      sockets.push(socket);
+      const connected = once(socket, "connect");
+      const expired = once(socket, "session-revoked", 5000);
+      const disconnected = once(socket, "disconnect", 5000);
+      socket.connect();
+      await connected;
+      expect(await expired).toEqual({ message: "Your session expired. Please sign in again." });
+      expect(await disconnected).toBe("io server disconnect");
+    });
+
+    it("ends a formal session immediately when a participant logs out", async () => {
+      const first = await connect((await loginAs()).cookie);
+      const { cookie } = await loginAs();
+      const second = await connect(cookie);
+      const formal = { topic: "science", language: "en", mode: "formal" };
+      const waiting = once(first, "waiting");
+      first.emit("find-partner", formal);
+      await waiting;
+      const matched = once<{ matchId: string }>(first, "matched");
+      second.emit("find-partner", formal);
+      const { matchId } = await matched;
+      const left = once(first, "peer-left");
+      await http.post("/api/v1/auth/logout")
+        .set("Origin", "http://localhost:3000")
+        .set("Cookie", cookie)
+        .expect(200);
+      expect(await left).toMatchObject({ matchId });
+      await app.get(RealtimeGateway).drainHistoryWrites();
+      const history = await prisma.debateHistory.findUniqueOrThrow({ where: { id: matchId } });
+      expect(history.endReason).toBe("ENDED");
     });
 
     it("resumes the same formal session and authoritative clock after a short disconnect", async () => {

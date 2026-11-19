@@ -10,6 +10,8 @@ import type { Request } from 'express';
 
 interface TokenPayload {
   id: number;
+  exp: number;
+  kind?: string;
 }
 type AuthenticatedRequest = Request & { user?: { id: number } };
 
@@ -23,7 +25,7 @@ export class JwtAuthGuard implements CanActivate {
     if (!token) throw new UnauthorizedException('Not authenticated');
     try {
       const payload = await this.jwtService.verifyAsync<TokenPayload>(token);
-      if (!Number.isInteger(payload.id))
+      if (!Number.isInteger(payload.id) || !Number.isSafeInteger(payload.exp) || payload.kind)
         throw new Error('Invalid token subject');
       await this.access.requireValidToken(token);
       request.user = { id: payload.id };

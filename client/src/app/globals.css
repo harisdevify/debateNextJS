@@ -297,3 +297,34 @@ dialog.ux-dialog[data-closing="true"]::backdrop { animation: backdrop-out 140ms 
   dialog.ux-dialog[open]::backdrop, dialog.ux-dialog[data-closing="true"],
   dialog.ux-dialog[data-closing="true"]::backdrop { animation: none !important; }
 }
+
+html:has(.mobile-navigation[open], .mobile-chat[open]) { overflow: hidden; }
+
+.mobile-navigation::backdrop { background: rgb(0 0 0 / 60%); }
+.mobile-chat::backdrop { background: rgb(7 9 14 / 72%); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .mobile-navigation { --drawer-offset: translateX(100%); }
+  .mobile-chat { --drawer-offset: translateY(100%); }
+
+  :is(.mobile-navigation, .mobile-chat) {
+    transform: var(--drawer-offset);
+    transition: transform 220ms cubic-bezier(.22,1,.36,1),
+      display 220ms allow-discrete, overlay 220ms allow-discrete;
+  }
+
+  :is(.mobile-navigation, .mobile-chat)[open] { transform: none; }
+  :is(.mobile-navigation, .mobile-chat):not([open]) { pointer-events: none; }
+
+  :is(.mobile-navigation, .mobile-chat)::backdrop {
+    opacity: 0;
+    transition: opacity 180ms ease-out, display 180ms allow-discrete, overlay 180ms allow-discrete;
+  }
+
+  :is(.mobile-navigation, .mobile-chat)[open]::backdrop { opacity: 1; }
+
+  @starting-style {
+    :is(.mobile-navigation, .mobile-chat)[open] { transform: var(--drawer-offset); }
+    :is(.mobile-navigation, .mobile-chat)[open]::backdrop { opacity: 0; }
+  }
+}

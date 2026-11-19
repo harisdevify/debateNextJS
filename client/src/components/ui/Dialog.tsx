@@ -61,13 +61,18 @@ export function Dialog({ open, onClose, title, description, children, footer, cl
     }
   }, [open]);
 
-  useEffect(() => () => {
-    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+  useEffect(() => {
     const dialog = dialogRef.current;
-    if (dialog?.open) {
-      dialog.close();
-      document.body.style.overflow = previousOverflowRef.current;
-    }
+    return () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      if (dialog?.open) {
+        dialog.close();
+        document.body.style.overflow = previousOverflowRef.current;
+      }
+    };
   }, []);
 
   return (

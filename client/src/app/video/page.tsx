@@ -50,14 +50,27 @@ const STATUS_TEXT: Record<Exclude<DebateStatus, 'connected'>, string> = {
 };
 
 /* ── Chat Body ─────────────────────────────── */
-function ChatBody({ msgs }: { msgs: ChatMessage[] }) {
-  const endRef = useRef<HTMLDivElement>(null);
+function ChatBody({ msgs, visible = true }: { msgs: ChatMessage[]; visible?: boolean }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const followingRef = useRef(true);
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [msgs]);
+    if (!visible) return;
+    const frame = requestAnimationFrame(() => {
+      const list = listRef.current;
+      if (list && followingRef.current) list.scrollTop = list.scrollHeight;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [msgs, visible]);
 
   return (
-    <div className="flex-1 overflow-y-auto flex flex-col gap-2 p-3.5 scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent">
+    <div
+      ref={listRef}
+      onScroll={(event) => {
+        const list = event.currentTarget;
+        followingRef.current = list.scrollHeight - list.scrollTop - list.clientHeight < 48;
+      }}
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain flex flex-col gap-2 p-3.5 scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent"
+    >
       {msgs.length === 0 ? (
         <p className="m-auto text-white/40 text-xs tracking-widest">
           No messages yet
@@ -67,10 +80,10 @@ function ChatBody({ msgs }: { msgs: ChatMessage[] }) {
           <div
             key={m.id}
             className={`max-w-[82%] px-3.5 py-2 rounded-[18px] text-sm leading-relaxed break-words
-              animate-[bubIn_0.24s_cubic-bezier(0.34,1.56,0.64,1)_both]
+              motion-safe:animate-[bubIn_0.24s_cubic-bezier(0.34,1.56,0.64,1)_both]
               ${
                 m.sender === 'me'
-                  ? 'ml-auto bg-gradient-to-br from-[#00e5c0] to-[#00aaff] text-white rounded-br-[4px] shadow-[0_2px_14px_rgba(0,229,192,0.2)]'
+                  ? 'ml-auto bg-gradient-to-br from-[#00e5c0] to-[#00aaff] text-[#07151c] rounded-br-[4px] shadow-[0_2px_14px_rgba(0,229,192,0.2)]'
                   : 'mr-auto bg-white/7 text-[#dde2ee] border border-white/7 rounded-bl-[4px]'
               }`}
           >
@@ -78,7 +91,6 @@ function ChatBody({ msgs }: { msgs: ChatMessage[] }) {
           </div>
         ))
       )}
-      <div ref={endRef} />
     </div>
   );
 }
@@ -135,6 +147,7 @@ function DebateRoom({ preferences, initialStream, onChangePreferences }: { prefe
   });
   const partnerConnected = status === 'connected';
   const [chatOpen, setChatOpen] = useState(false);
+  const chatDrawerRef = useRef<HTMLDialogElement>(null);
   const mobileChatVisible = chatOpen && partnerConnected;
   // messages the user has already seen (mobile chat drawer)
   const [reportOpen, setReportOpen] = useState(false);
@@ -145,10 +158,9 @@ function DebateRoom({ preferences, initialStream, onChangePreferences }: { prefe
     : msgs.slice(readCount).filter((m) => m.sender === 'other').length;
 
   useEffect(() => {
-    if (!mobileChatVisible) return;
-    const closeOnEscape = (e: KeyboardEvent) => { if (e.key === 'Escape') setChatOpen(false); };
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
+    const drawer = chatDrawerRef.current;
+    if (mobileChatVisible && drawer && !drawer.open) drawer.showModal();
+    if (!mobileChatVisible && drawer?.open) drawer.close();
   }, [mobileChatVisible]);
 
   useEffect(() => {
@@ -463,7 +475,10 @@ function DebateRoom({ preferences, initialStream, onChangePreferences }: { prefe
 
               {/* Chat is available only after the partner connects. */}
               {partnerConnected && <button
-                onClick={openChat}
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  openChat();
+                }}
                 title="Chat"
                 aria-label={unread > 0 ? `Open chat, ${unread} unread messages` : 'Open chat'}
                 aria-haspopup="dialog"
@@ -510,28 +525,15 @@ function DebateRoom({ preferences, initialStream, onChangePreferences }: { prefe
         </div>
 
         {partnerConnected && <>
-        {/* ── MOBILE BACKDROP ── */}
-        <div
-          onClick={closeChat}
-          className={`lg:hidden fixed inset-0 z-[90] bg-[rgba(7,9,14,0.72)] backdrop-blur-[8px]
-            transition-opacity duration-300
-            ${mobileChatVisible ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
-        />
-
-        {/* ── MOBILE DRAWER ── */}
-        <div
-          role="dialog"
+        <dialog
+          ref={chatDrawerRef}
           aria-label="Debate chat"
-          aria-modal={mobileChatVisible}
-          inert={!mobileChatVisible}
-          aria-hidden={!mobileChatVisible}
-          className={`lg:hidden fixed inset-x-0 bottom-0 z-[100] flex flex-col h-[min(78dvh,640px)]
-            bg-[#0f1219] rounded-t-[26px]
-            border border-b-0 border-white/9
-            shadow-[0_-18px_60px_rgba(0,0,0,0.65)]
-             overflow-hidden pb-[env(safe-area-inset-bottom)]
-             transition-transform duration-[420ms] ease-[cubic-bezier(0.32,0.72,0,1)]
-            ${mobileChatVisible ? 'translate-y-0' : 'translate-y-full'}`}
+          onCancel={(event) => { event.preventDefault(); closeChat(); }}
+          onClick={(event) => {
+            if (event.target === event.currentTarget &&
+                event.clientY < event.currentTarget.getBoundingClientRect().top) closeChat();
+          }}
+          className="mobile-chat fixed inset-x-0 top-auto bottom-0 m-0 h-[min(78dvh,640px)] max-h-none w-full max-w-none flex-col overflow-hidden rounded-t-[26px] border border-b-0 border-white/9 bg-[#0f1219] p-0 pb-[env(safe-area-inset-bottom)] text-white shadow-2xl open:flex lg:hidden"
         >
           {/* Drag pill */}
           <div className="w-9 h-1 rounded-full bg-white/16 mx-auto mt-3 shrink-0" />
@@ -557,9 +559,9 @@ function DebateRoom({ preferences, initialStream, onChangePreferences }: { prefe
             </button>
           </div>
 
-          <ChatBody msgs={msgs} />
+          <ChatBody msgs={msgs} visible={mobileChatVisible} />
           <ChatInputRow onSend={handleSend} />
-        </div>
+        </dialog>
         </>}
       </div>
       <ReportDialog

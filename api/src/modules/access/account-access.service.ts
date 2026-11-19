@@ -55,7 +55,7 @@ export class AccountAccessService {
     });
     // Local sockets are disconnected immediately; other instances reject
     // the token on their next packet or handshake.
-    this.events.emit('session-revoked', { tokenHash });
+    this.events.emit('session-revoked', { userId, tokenHash });
   }
 
   async requireActive(id: number) {

@@ -99,12 +99,14 @@ export class AuthService {
   }
 
   async issueSocketTicket(userId: number, token: string): Promise<string> {
+    const { exp } = this.jwtService.decode<{ exp: number }>(token);
     // The parent login session is checked again by Socket.IO and per packet.
     // No raw access token is returned to browser JavaScript.
     return this.jwtService.signAsync({
       id: userId,
       kind: 'socket-ticket',
       sessionHash: this.access.tokenHash(token),
+      sessionExp: exp,
       jti: randomUUID(),
     }, { expiresIn: '30s' });
   }

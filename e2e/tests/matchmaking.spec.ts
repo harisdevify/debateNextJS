@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import { login, openDeviceCheck, registerAccount, startSearching } from './support/flows';
 
 test('cancelled queue remains idle, then retry matches a second authenticated participant', async ({ browser, request }) => {
@@ -25,6 +25,15 @@ test('cancelled queue remains idle, then retry matches a second authenticated pa
     await expect(first.getByRole('heading', { name: 'Finding your debate partner' })).toHaveCount(0);
     await expect(second.getByRole('heading', { name: 'Finding your debate partner' })).toHaveCount(0);
     await expect(first.getByRole('button', { name: 'End debate' })).toBeVisible();
+
+    await first.setViewportSize({ width: 375, height: 740 });
+    const openChat = first.getByRole('button', { name: 'Open chat' });
+    await openChat.click();
+    const chat = first.getByRole('dialog', { name: 'Debate chat' });
+    await expect(chat.getByRole('button', { name: 'Close chat' })).toBeFocused();
+    await first.keyboard.press('Escape');
+    await expect(chat).toHaveCount(0);
+    await expect(openChat).toBeFocused();
   } finally {
     await Promise.all([firstContext.close(), secondContext.close()]);
   }

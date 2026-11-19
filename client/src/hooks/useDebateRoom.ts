@@ -295,7 +295,7 @@ export function useDebateRoom(
       setStatus("error");
       toast.error("You already have a debate open in another tab. Leave it before searching here.");
     });
-    socket.on("session-revoked", () => {
+    socket.on("session-revoked", (payload?: { message?: string }) => {
       searchingRef.current = false;
       pausedRef.current = true;
       socket.removeAllListeners("disconnect");
@@ -303,7 +303,7 @@ export function useDebateRoom(
       streamRef.current?.getTracks().forEach((track) => track.stop());
       streamRef.current = null;
       setStatus("error");
-      toast.error("You have logged out. Please sign in again.");
+      toast.error(payload?.message ?? "You have logged out. Please sign in again.");
       socket.disconnect();
     });
     socket.on(
@@ -459,6 +459,7 @@ export function useDebateRoom(
       toast.error(message || "Could not search. Wait a few seconds and try again.");
     });
     socket.on("peer-left", () => {
+      if (pausedRef.current) return;
       awaitingReconnectRef.current = false;
       searchingRef.current = false;
       setSearchStartedAt(null);

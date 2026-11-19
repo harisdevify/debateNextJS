@@ -26,8 +26,10 @@ interface SocketUser {
 }
 interface TokenPayload {
   id: number;
+  exp: number;
   kind?: string;
   sessionHash?: string;
+  sessionExp?: number;
 }
 type DebateSocket = Socket & {
   data: {
@@ -36,6 +38,7 @@ type DebateSocket = Socket & {
     lastIceRestartRequestAt?: number;
     preferences?: DebatePreferencesDto;
     tokenHash?: string;
+    sessionExpiresAt?: number;
     matchId?: string;
     matchStartedAt?: number;
     peerId?: string | null;
@@ -51,6 +54,7 @@ interface FormalParticipant {
   userId: number;
   fullname: string;
   socketId: string | null;
+  tokenHash?: string;
 }
 interface FormalSession {
   matchId: string;
@@ -175,17 +179,28 @@ export class RealtimeGateway
       if (kind === 'WARN') socket.emit('moderation-warning', { message: 'You received a conduct warning. Please review the debate rules.' });
       if (kind === 'BAN' || kind === 'SUSPEND') {
         socket.emit('account-restricted', { message: 'Your account access has been restricted.' });
+        this.leaveDebate(socket);
         socket.disconnect(true);
       }
     }
+    if (kind === 'BAN' || kind === 'SUSPEND') {
+      const matchId = this.formalByUser.get(userId);
+      const session = matchId ? this.formalSessions.get(matchId) : undefined;
+      if (session) this.endFormalSession(session, 'left');
+    }
   };
-  private readonly onSessionRevoked = ({ tokenHash }: { tokenHash: string }) => {
+  private readonly onSessionRevoked = ({ userId, tokenHash }: { userId: number; tokenHash: string }) => {
     for (const raw of this.server.sockets.sockets.values()) {
       const socket = raw as DebateSocket;
       if (socket.data.tokenHash !== tokenHash) continue;
       socket.emit('session-revoked');
+      this.leaveDebate(socket);
       socket.disconnect(true);
     }
+    const matchId = this.formalByUser.get(userId);
+    const session = matchId ? this.formalSessions.get(matchId) : undefined;
+    if (session?.participants.some((participant) => participant.tokenHash === tokenHash))
+      this.endFormalSession(session, 'left');
   };
   onModuleDestroy() {
     for (const session of this.formalSessions.values()) {
@@ -223,6 +238,10 @@ export class RealtimeGateway
           return next(new Error("Not authenticated"));
         if (!hasTicket && payload.kind === 'socket-ticket')
           return next(new Error("Not authenticated"));
+        const sessionExp = hasTicket ? payload.sessionExp : payload.exp;
+        if (typeof sessionExp !== 'number' || !Number.isSafeInteger(sessionExp))
+          return next(new Error("Not authenticated"));
+        const sessionExpiresAt = sessionExp * 1000;
         const sessionHash = hasTicket ? payload.sessionHash! : this.access.tokenHash(token);
         await this.access.requireValidTokenHash(sessionHash);
         const user = await this.prisma.user.findUnique({
@@ -231,8 +250,10 @@ export class RealtimeGateway
         });
         if (!user) return next(new Error("Not authenticated"));
         await this.access.requireActive(user.id);
+        if (sessionExpiresAt <= Date.now()) return next(new Error("Not authenticated"));
         socket.data.user = user;
         socket.data.tokenHash = sessionHash;
+        socket.data.sessionExpiresAt = sessionExpiresAt;
         socket.data.peerId = null;
         socket.data.lastPeerUserId = null;
         next();
@@ -243,6 +264,15 @@ export class RealtimeGateway
   }
 
   handleConnection(client: DebateSocket) {
+    const expiresAt = client.data.sessionExpiresAt!;
+    const expireSession = () => {
+      client.emit('session-revoked', { message: 'Your session expired. Please sign in again.' });
+      this.leaveDebate(client);
+      client.disconnect(true);
+    };
+    const expireTimer = setTimeout(expireSession, Math.max(0, expiresAt - Date.now()));
+    client.once('disconnect', () => clearTimeout(expireTimer));
+
     // Old JWTs and reconnects cannot bypass account restrictions.
     client.use((_packet, next) => {
       void Promise.all([
@@ -253,8 +283,14 @@ export class RealtimeGateway
         }).then((revoked) => {
           if (revoked) throw new Error('Session revoked');
         }),
-      ]).then(() => next()).catch(() => {
+      ]).then(() => {
+        if (!client.connected) return;
+        if (Date.now() >= expiresAt) return expireSession();
+        next();
+      }).catch(() => {
+        if (!client.connected) return;
         client.emit('account-restricted', { message: 'Your account cannot participate right now.' });
+        this.leaveDebate(client);
         client.disconnect(true);
       });
     });
@@ -442,8 +478,8 @@ export class RealtimeGateway
         startedAt: matchedAt,
         preferences,
         participants: [
-          { userId: partner.data.user!.id, fullname: partner.data.user!.fullname, socketId: partner.id },
-          { userId: user.id, fullname: user.fullname, socketId: socket.id },
+          { userId: partner.data.user!.id, fullname: partner.data.user!.fullname, socketId: partner.id, tokenHash: partner.data.tokenHash },
+          { userId: user.id, fullname: user.fullname, socketId: socket.id, tokenHash: socket.data.tokenHash },
         ],
         reconnectTimers: new Map(),
       };
@@ -477,6 +513,7 @@ export class RealtimeGateway
       return true;
     }
     participant.socketId = socket.id;
+    participant.tokenHash = socket.data.tokenHash;
     socket.data.preferences = session.preferences;
     socket.data.matchId = session.matchId;
     socket.data.matchStartedAt = session.startedAt;
@@ -532,11 +569,12 @@ export class RealtimeGateway
   private endFormalSession(session: FormalSession, reason: 'completed' | 'left'): void {
     if (!this.formalSessions.delete(session.matchId)) return;
     const [first, second] = session.participants;
+    const endedAt = reason === 'completed' ? session.startedAt + 600_000 : Date.now();
     this.recordEndedDebate({
       id: session.matchId, firstUserId: first.userId, secondUserId: second.userId,
       topic: session.preferences.topic, language: session.preferences.language,
       mode: session.preferences.mode, startedAt: session.startedAt,
-      endedAt: reason === 'completed' ? session.startedAt + 600_000 : Date.now(),
+      endedAt,
       completed: reason === 'completed',
     });
     if (session.timer) clearTimeout(session.timer);
@@ -551,7 +589,7 @@ export class RealtimeGateway
       socket.data.matchStartedAt = undefined;
       socket.data.searchVersion = (socket.data.searchVersion ?? 0) + 1;
       socket.emit(reason === 'completed' ? 'formal-completed' : 'peer-left',
-        { matchId: session.matchId, endedAt: session.startedAt + 600_000 });
+        { matchId: session.matchId, endedAt });
     }
   }
 

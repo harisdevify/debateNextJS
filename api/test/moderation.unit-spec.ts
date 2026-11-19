@@ -67,7 +67,7 @@ describe('moderation rules', () => {
   });
   it('rechecks current account status even for a valid old JWT', async () => {
     const jwt = {
-      verifyAsync: jest.fn().mockResolvedValue({ id: 42 }),
+      verifyAsync: jest.fn().mockResolvedValue({ id: 42, exp: Math.floor(Date.now() / 1000) + 60 }),
     } as unknown as JwtService;
     const access = {
       requireValidToken: jest.fn().mockResolvedValue(undefined),
