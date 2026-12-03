@@ -19,9 +19,12 @@ import {
   CurrentUser,
 } from './decorators/current-user.decorator';
 import { AcceptRulesDto } from './dto/accept-rules.dto';
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { VerifyEmailDto } from './dto/verify-email.dto';
 import { AuthRateLimitGuard } from './guards/auth-rate-limit.guard';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { AuthOriginGuard } from './guards/auth-origin.guard';
@@ -64,6 +67,34 @@ export class AuthController {
       maxAge: 24 * 60 * 60 * 1000,
     });
     return result.user;
+  }
+
+  @UseGuards(AuthRateLimitGuard)
+  @Post('verify-email')
+  @HttpCode(HttpStatus.OK)
+  verifyEmail(@Body() dto: VerifyEmailDto) {
+    return this.authService.verifyEmail(dto);
+  }
+
+  @UseGuards(JwtAuthGuard, AuthOriginGuard)
+  @Post('resend-verification')
+  @HttpCode(HttpStatus.OK)
+  resendVerification(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.resendVerification(user.id);
+  }
+
+  @UseGuards(AuthRateLimitGuard)
+  @Post('forgot-password')
+  @HttpCode(HttpStatus.OK)
+  forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.authService.forgotPassword(dto.email);
+  }
+
+  @UseGuards(AuthRateLimitGuard)
+  @Post('reset-password')
+  @HttpCode(HttpStatus.OK)
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto);
   }
 
   @Post('logout')

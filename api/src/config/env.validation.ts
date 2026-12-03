@@ -54,6 +54,47 @@ export function validateEnv(config: Record<string, unknown>) {
     errors.push('TURN_URLS must contain comma-separated turn: or turns: URLs');
   }
 
+  // Email (verification and password reset links).
+  const mailTransport = String(config.MAIL_TRANSPORT ?? '').trim().toLowerCase();
+  if (mailTransport && !['smtp', 'memory'].includes(mailTransport)) {
+    errors.push('MAIL_TRANSPORT must be "smtp" or "memory"');
+  }
+  if (production && mailTransport === 'memory') {
+    errors.push('MAIL_TRANSPORT=memory is for automated tests only, not production');
+  }
+  if (
+    config.MAIL_PORT !== undefined &&
+    String(config.MAIL_PORT).trim() !== '' &&
+    (!Number.isSafeInteger(Number(config.MAIL_PORT)) ||
+      Number(config.MAIL_PORT) < 1 ||
+      Number(config.MAIL_PORT) > 65535)
+  ) {
+    errors.push('MAIL_PORT must be an integer from 1 to 65535');
+  }
+  const mailFrom = String(config.MAIL_FROM ?? '').trim();
+  if (
+    mailFrom &&
+    !/^(?:[^<>\r\n]*<[^\s<>@]+@[^\s<>@]+>|[^\s<>@]+@[^\s<>@]+)$/.test(mailFrom)
+  ) {
+    errors.push('MAIL_FROM must look like "Name <address@example.com>" or "address@example.com"');
+  }
+  const verificationRequired = String(config.EMAIL_VERIFICATION_REQUIRED ?? 'true')
+    .trim()
+    .toLowerCase();
+  if (!['true', 'false'].includes(verificationRequired)) {
+    errors.push('EMAIL_VERIFICATION_REQUIRED must be "true" or "false"');
+  }
+  if (production) {
+    if (verificationRequired === 'false') {
+      errors.push('EMAIL_VERIFICATION_REQUIRED must not be "false" in production');
+    }
+    for (const name of ['MAIL_HOST', 'MAIL_USER', 'MAIL_PASS', 'MAIL_FROM']) {
+      if (!String(config[name] ?? '').trim()) {
+        errors.push(`${name} is required in production (see docs/email-verification-password-reset.md)`);
+      }
+    }
+  }
+
   if (errors.length) {
     throw new Error(
       `Invalid environment configuration:\n- ${errors.join('\n- ')}`

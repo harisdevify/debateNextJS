@@ -36,6 +36,15 @@ export function assessProductionEnvironment(env) {
       warnings.push('No turns: TLS relay URI configured; confirm UDP/TCP reachability on restrictive networks');
     }
   }
+  for (const name of ['MAIL_HOST', 'MAIL_USER', 'MAIL_PASS', 'MAIL_FROM']) {
+    if (!(env[name] || '').trim()) errors.push(`${name} is required so verification and reset emails can be sent`);
+  }
+  if ((env.EMAIL_VERIFICATION_REQUIRED || 'true').trim().toLowerCase() === 'false') {
+    errors.push('EMAIL_VERIFICATION_REQUIRED must not be false in production');
+  }
+  if ((env.MAIL_TRANSPORT || '').trim().toLowerCase() === 'memory') {
+    errors.push('MAIL_TRANSPORT=memory sends nothing; remove it in production');
+  }
   if (env.API_PROXY_TARGET) {
     try {
       const target = new URL(env.API_PROXY_TARGET);
@@ -52,6 +61,7 @@ export function assessProductionEnvironment(env) {
       }
     } catch { errors.push('NEXT_PUBLIC_SOCKET_URL is not a valid URL'); }
   }
+  warnings.push('Send a real verification email and check it reaches the inbox (not spam): SPF, DKIM and DMARC must be set for the sender domain');
   warnings.push('Manually verify HTTPS certificates, TURN relay candidates, reverse proxy trust, backup restore, and real audio/video across networks');
   return { errors, warnings };
 }

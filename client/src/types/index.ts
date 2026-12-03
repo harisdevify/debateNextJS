@@ -15,6 +15,8 @@ export interface User {
   /** null until the user accepted the rules / confirmed they are 18+ */
   acceptedRulesAt: string | null;
   ageConfirmedAt: string | null;
+  /** null until the user opens the link we emailed them */
+  emailVerifiedAt: string | null;
 }
 
 /** Fields the profile form can change (PATCH /auth/me). */

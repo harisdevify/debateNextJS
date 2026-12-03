@@ -76,6 +76,9 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/debate?schema=public
       JWT_SECRET: ci-only-secret-that-is-long-enough-for-tests
       CLIENT_URL: http://localhost:3000
+      # Browser tests register users and match them straight away; no email is sent.
+      MAIL_TRANSPORT: memory
+      EMAIL_VERIFICATION_REQUIRED: 'false'
       PORT: '8800'
       API_PROXY_TARGET: http://localhost:8800/api/v1
       NEXT_PUBLIC_API_URL: http://localhost:8800/api/v1

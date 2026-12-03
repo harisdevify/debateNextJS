@@ -26,3 +26,10 @@ The GitHub Actions `browser-e2e` job provisions a fresh PostgreSQL container, pe
 - Never use static/mock JWT cookies. Registration/login is done against the real API via the same-origin frontend rewrite.
 - With concurrent CI workers disabled, registration and rate limit behavior is deterministic.
 - The Playwright runner is pinned in `e2e/package.json`; it installs independently so `api/` and `client/` lockfiles remain unchanged.
+
+## Email verification in browser tests
+
+The browser tests register users and match them straight away. Start the API
+for them with `MAIL_TRANSPORT=memory` and `EMAIL_VERIFICATION_REQUIRED=false`
+(CI sets both). Without them, matchmaking correctly refuses unverified users.
+The email flows themselves are covered by `api/test/email-verification.e2e-spec.ts`.

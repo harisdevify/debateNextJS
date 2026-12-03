@@ -96,4 +96,4 @@ Backend integration tests require a **dedicated test database**. Browser E2E tes
 - Configure authenticated TURN relay services for reliable WebRTC connections across restrictive networks. TURN credentials and secrets belong on the backend only.
 - Never commit `.env` files, tokens, or database credentials.
 
-For details, read [Backend Architecture](docs/backend-architecture.md), [Admin Moderation](docs/admin-moderation.md), and [Contributing](CONTRIBUTING.md).
+For details, read [Backend Architecture](docs/backend-architecture.md), [Email Verification and Password Reset](docs/email-verification-password-reset.md), [Admin Moderation](docs/admin-moderation.md), and [Contributing](CONTRIBUTING.md).
