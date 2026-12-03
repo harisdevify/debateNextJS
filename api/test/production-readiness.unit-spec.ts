@@ -9,6 +9,11 @@ const valid = {
   CLIENT_URL: 'https://debate.example.com',
   NODE_ENV: 'production',
   PORT: 8800,
+  MAIL_HOST: 'smtp-relay.brevo.com',
+  MAIL_PORT: 587,
+  MAIL_USER: 'smtp-login@example.com',
+  MAIL_PASS: 'smtp-key-from-provider',
+  MAIL_FROM: 'Debate <no-reply@debate.example.com>',
 };
 
 describe('production environment hardening', () => {
@@ -25,6 +30,14 @@ describe('production environment hardening', () => {
     [{ ...valid, PORT: '8800.5' }, 'integer'],
     [{ ...valid, PORT: '65536' }, 'integer'],
     [{ ...valid, TURN_URLS: 'turn:relay.example.com:3478' }, 'together'],
+    [{ ...valid, MAIL_HOST: '' }, 'MAIL_HOST is required'],
+    [{ ...valid, MAIL_PASS: undefined }, 'MAIL_PASS is required'],
+    [{ ...valid, MAIL_FROM: 'not an address' }, 'MAIL_FROM'],
+    [{ ...valid, MAIL_PORT: '99999' }, 'MAIL_PORT'],
+    [{ ...valid, MAIL_TRANSPORT: 'memory' }, 'tests only'],
+    [{ ...valid, MAIL_TRANSPORT: 'pigeon' }, 'MAIL_TRANSPORT'],
+    [{ ...valid, EMAIL_VERIFICATION_REQUIRED: 'false' }, 'must not be "false" in production'],
+    [{ ...valid, EMAIL_VERIFICATION_REQUIRED: 'maybe' }, 'EMAIL_VERIFICATION_REQUIRED'],
   ])('rejects unsafe production configuration', (config, phrase) => {
     expect(() => validateEnv(config)).toThrow(phrase);
   });
@@ -32,6 +45,16 @@ describe('production environment hardening', () => {
   it('allows local HTTP development without requiring TURN', () => {
     expect(() => validateEnv({
       ...valid, NODE_ENV: 'development', CLIENT_URL: 'http://localhost:3000',
+    })).not.toThrow();
+  });
+
+  it('allows development without SMTP and without verification (Mailpit or tests)', () => {
+    expect(() => validateEnv({
+      DATABASE_URL: valid.DATABASE_URL,
+      JWT_SECRET: valid.JWT_SECRET,
+      CLIENT_URL: 'http://localhost:3000',
+      NODE_ENV: 'development',
+      EMAIL_VERIFICATION_REQUIRED: 'false',
     })).not.toThrow();
   });
 });

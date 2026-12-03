@@ -11,3 +11,7 @@ if (!process.env.DATABASE_URL) {
 process.env.JWT_SECRET ||= 'e2e-test-secret-that-is-at-least-32-characters';
 process.env.CLIENT_URL ||= 'http://localhost:3000';
 process.env.NODE_ENV = 'test';
+// Emails stay in memory (nothing is sent). Older suites match users straight
+// after registering, so verification is off by default; the email suite turns it on.
+process.env.MAIL_TRANSPORT = 'memory';
+process.env.EMAIL_VERIFICATION_REQUIRED ||= 'false';

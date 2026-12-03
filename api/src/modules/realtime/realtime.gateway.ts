@@ -1,3 +1,4 @@
+import { emailVerificationRequired } from '../auth/email-verification.policy';
 import { parseSignal } from './webrtc-signal.validation';
 import { formalClock, FORMAL_RECONNECT_GRACE_MS, type FormalClock } from './formal-debate-clock';
 import { plainToInstance } from 'class-transformer';
@@ -30,6 +31,8 @@ interface TokenPayload {
   kind?: string;
   sessionHash?: string;
   sessionExp?: number;
+  sessionIat?: number;
+  iat?: number;
 }
 type DebateSocket = Socket & {
   data: {
@@ -39,6 +42,8 @@ type DebateSocket = Socket & {
     preferences?: DebatePreferencesDto;
     tokenHash?: string;
     sessionExpiresAt?: number;
+    /** `iat` (seconds) of the login session; a password reset ends older sessions */
+    sessionIssuedAt?: number;
     matchId?: string;
     matchStartedAt?: number;
     peerId?: string | null;
@@ -202,6 +207,19 @@ export class RealtimeGateway
     if (session?.participants.some((participant) => participant.tokenHash === tokenHash))
       this.endFormalSession(session, 'left');
   };
+  /** Password reset: every live socket of that user ends, whichever device it is on. */
+  private readonly onSessionsRevoked = ({ userId }: { userId: number }) => {
+    for (const raw of this.server.sockets.sockets.values()) {
+      const socket = raw as DebateSocket;
+      if (socket.data.user?.id !== userId) continue;
+      socket.emit('session-revoked');
+      this.leaveDebate(socket);
+      socket.disconnect(true);
+    }
+    const matchId = this.formalByUser.get(userId);
+    const session = matchId ? this.formalSessions.get(matchId) : undefined;
+    if (session) this.endFormalSession(session, 'left');
+  };
   onModuleDestroy() {
     for (const session of this.formalSessions.values()) {
       if (session.timer) clearTimeout(session.timer);
@@ -211,10 +229,12 @@ export class RealtimeGateway
     this.formalByUser.clear();
     this.access.events.off('moderated', this.onModerated);
     this.access.events.off('session-revoked', this.onSessionRevoked);
+    this.access.events.off('sessions-revoked', this.onSessionsRevoked);
   }
   afterInit(server: Server) {
     this.access.events.on('moderated', this.onModerated);
     this.access.events.on('session-revoked', this.onSessionRevoked);
+    this.access.events.on('sessions-revoked', this.onSessionsRevoked);
     server.use(async (rawSocket, next) => {
       const socket = rawSocket as DebateSocket;
       try {
@@ -250,10 +270,13 @@ export class RealtimeGateway
         });
         if (!user) return next(new Error("Not authenticated"));
         await this.access.requireActive(user.id);
+        const sessionIssuedAt = hasTicket ? payload.sessionIat : payload.iat;
+        await this.access.requireSessionCurrent(user.id, sessionIssuedAt);
         if (sessionExpiresAt <= Date.now()) return next(new Error("Not authenticated"));
         socket.data.user = user;
         socket.data.tokenHash = sessionHash;
         socket.data.sessionExpiresAt = sessionExpiresAt;
+        socket.data.sessionIssuedAt = sessionIssuedAt;
         socket.data.peerId = null;
         socket.data.lastPeerUserId = null;
         next();
@@ -277,6 +300,7 @@ export class RealtimeGateway
     client.use((_packet, next) => {
       void Promise.all([
         this.access.requireActive(client.data.user!.id),
+        this.access.requireSessionCurrent(client.data.user!.id, client.data.sessionIssuedAt),
         this.prisma.revokedToken.findUnique({
           where: { tokenHash: client.data.tokenHash! },
           select: { tokenHash: true },
@@ -396,10 +420,14 @@ export class RealtimeGateway
       // Fresh from the DB: the user may have accepted the rules a moment ago.
       const consent = await this.prisma.user.findUnique({
         where: { id: user.id },
-        select: { acceptedRulesAt: true, ageConfirmedAt: true },
+        select: { acceptedRulesAt: true, ageConfirmedAt: true, emailVerifiedAt: true },
       });
       if (!consent?.acceptedRulesAt || !consent.ageConfirmedAt) {
         socket.emit("rules-required");
+        return;
+      }
+      if (emailVerificationRequired() && !consent.emailVerifiedAt) {
+        socket.emit("email-verification-required");
         return;
       }
 

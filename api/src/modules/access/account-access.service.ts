@@ -67,4 +67,24 @@ export class AccountAccessService {
     assertActive(user);
     return user;
   }
+
+  /**
+   * A password reset ends every login session issued before it, so a stolen
+   * cookie stops working. `sessionIssuedAt` is the session JWT `iat` in seconds.
+   * Compared per whole second so a login right after the reset still works.
+   */
+  async requireSessionCurrent(userId: number, sessionIssuedAt: number | undefined) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { passwordChangedAt: true },
+    });
+    if (!user) throw new UnauthorizedException('Account not found.');
+    if (
+      user.passwordChangedAt &&
+      (sessionIssuedAt === undefined ||
+        sessionIssuedAt < Math.floor(user.passwordChangedAt.getTime() / 1000))
+    ) {
+      throw new UnauthorizedException('Session has ended.');
+    }
+  }
 }

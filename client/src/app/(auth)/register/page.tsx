@@ -82,7 +82,7 @@ export default function SignUpPage() {
       setLoading(true);
       const res = await api.post('/auth/register', { ...form, ...consent });
       if (res.status === 200 || res.status === 201) {
-        toast.success('Account created successfully!');
+        toast.success('Account created! Check your email to confirm your address.');
         router.push('/login');
       }
     } catch (error) {

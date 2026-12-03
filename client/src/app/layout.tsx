@@ -1,3 +1,4 @@
+import VerifyEmailBanner from '@/components/auth/VerifyEmailBanner';
 import Header from '@/components/layout/Header';
 import { AuthProvider } from '@/context/AuthContext';
 import type { Metadata } from 'next';
@@ -31,6 +32,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <AuthProvider>
           <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[200] focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-background">Skip to main content</a>
           <Header />
+          <VerifyEmailBanner />
           <main id="main-content" className="min-w-0 flex-1">{children}</main>
         </AuthProvider>
         <Toaster

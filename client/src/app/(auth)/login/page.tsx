@@ -150,6 +150,9 @@ export default function LoginPage() {
               <TextField label="Email" icon={Mail} type="email" name="email" autoComplete="email" placeholder="Enter your email" required value={form.email} onChange={handleChange} />
               <TextField label="Password" icon={Lock} type={showPass ? 'text' : 'password'} name="password" autoComplete="current-password" placeholder="Enter your password" required value={form.password} onChange={handleChange}
                 trailing={<button type="button" onClick={() => setShowPass((value) => !value)} aria-label={showPass ? 'Hide password' : 'Show password'} className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1 text-white/60 hover:text-primary focus-visible:outline-2 focus-visible:outline-primary">{showPass ? <EyeOff size={17} /> : <Eye size={17} />}</button>} />
+              <div className="-mt-1 text-right">
+                <Link href="/forgot-password" className="text-xs font-medium text-primary/80 transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-primary">Forgot password?</Link>
+              </div>
               {verificationError && <p role="status" className="text-sm text-amber-300">Session verification failed. You can still try signing in.</p>}
               {/* Submit */}
               <PrimaryButton type="submit" busy={loading} busyLabel="Logging in…">Login <ArrowRight size={18} aria-hidden="true" /></PrimaryButton>

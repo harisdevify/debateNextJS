@@ -443,6 +443,13 @@ export function useDebateRoom(
         }
       },
     );
+    socket.on("email-verification-required", () => {
+      searchingRef.current = false;
+      setSearchStartedAt(null);
+      setSearchConfirmed(false);
+      setStatus("error");
+      toast.error("Please confirm your email first. Check your inbox for the link.");
+    });
     socket.on("rules-required", () => {
       searchingRef.current = false;
       setSearchStartedAt(null);

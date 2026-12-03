@@ -2,7 +2,19 @@
 #   docker compose up -d
 # Then use this in api/.env:
 #   DATABASE_URL=postgresql://postgres:postgres@localhost:5432/debate?schema=public
+#
+# Mailpit catches every email the API sends (verification and password reset)
+# so you can click the links without a real mail provider:
+#   SMTP  localhost:1025   (the API uses this by default in development)
+#   Inbox http://localhost:8025
 services:
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "127.0.0.1:8025:8025"
+
   postgres:
     image: postgres:16
     restart: unless-stopped

@@ -1,18 +1,28 @@
 import {
+  BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   InternalServerErrorException,
+  Logger,
+  OnModuleDestroy,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
+import { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AccountAccessService, assertActive } from '../access/account-access.service';
+import { MailService } from '../mail/mail.service';
 import { AcceptRulesDto } from './dto/accept-rules.dto';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { VerifyEmailDto } from './dto/verify-email.dto';
+import { EmailTokenService } from './email-token.service';
 
 const publicUserSelect = {
   role: true,
@@ -24,7 +34,12 @@ const publicUserSelect = {
   country: true,
   acceptedRulesAt: true,
   ageConfirmedAt: true,
+  emailVerifiedAt: true,
 } as const;
+
+export const FORGOT_PASSWORD_MESSAGE =
+  'If an account exists for that email, we sent a link to reset the password.';
+const EMAIL_LIMIT_PER_HOUR = 3;
 
 function isPrismaError(error: unknown, code: string): boolean {
   return (
@@ -36,12 +51,50 @@ function isPrismaError(error: unknown, code: string): boolean {
 }
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleDestroy {
+  private readonly logger = new Logger(AuthService.name);
+  private readonly background = new Set<Promise<unknown>>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
-    private readonly access: AccountAccessService
+    private readonly access: AccountAccessService,
+    private readonly tokens: EmailTokenService,
+    private readonly mail: MailService,
+    private readonly limits: RateLimitService,
+    private readonly config: ConfigService
   ) {}
+
+  /** Waits for emails that are being prepared in the background (shutdown and tests). */
+  async idle(): Promise<void> {
+    while (this.background.size) await Promise.allSettled([...this.background]);
+  }
+
+  async onModuleDestroy() {
+    await this.idle();
+  }
+
+  /**
+   * Runs email preparation after the response is sent: HTTP answers then take
+   * the same time whether or not an account exists, and never wait for SMTP.
+   */
+  private inBackground(label: string, job: () => Promise<void>) {
+    const running = job()
+      .catch(() => this.logger.error(`Could not prepare the ${label} email.`))
+      .finally(() => this.background.delete(running));
+    this.background.add(running);
+  }
+
+  private linkFor(path: 'verify-email' | 'reset-password', token: string) {
+    const origin = (this.config.get<string>('CLIENT_URL') ?? 'http://localhost:3000').replace(/\/$/, '');
+    // The token goes in the URL fragment: browsers never send it to servers, logs or other sites.
+    return `${origin}/${path}#token=${token}`;
+  }
+
+  private async sendVerificationEmail(user: { id: number; email: string; fullname: string }) {
+    const token = await this.tokens.issue(user.id, 'VERIFY_EMAIL');
+    this.mail.queueVerification(user.email, user.fullname, this.linkFor('verify-email', token));
+  }
 
   async register(dto: RegisterDto) {
     // dto is already trimmed, lower-cased (email) and validated
@@ -51,7 +104,8 @@ export class AuthService {
     try {
       // the DTO guarantees acceptRules and confirmAge are true
       const now = new Date();
-      await this.prisma.user.create({
+      const created = await this.prisma.user.create({
+        select: { id: true, email: true, fullname: true },
         data: {
           fullname,
           email,
@@ -64,6 +118,7 @@ export class AuthService {
         },
       });
 
+      this.inBackground('verification', () => this.sendVerificationEmail(created));
       return { message: 'Account created successfully!' };
     } catch (error) {
       // unique constraint on email: an expected outcome, not a server error
@@ -99,7 +154,7 @@ export class AuthService {
   }
 
   async issueSocketTicket(userId: number, token: string): Promise<string> {
-    const { exp } = this.jwtService.decode<{ exp: number }>(token);
+    const { exp, iat } = this.jwtService.decode<{ exp: number; iat?: number }>(token);
     // The parent login session is checked again by Socket.IO and per packet.
     // No raw access token is returned to browser JavaScript.
     return this.jwtService.signAsync({
@@ -107,6 +162,7 @@ export class AuthService {
       kind: 'socket-ticket',
       sessionHash: this.access.tokenHash(token),
       sessionExp: exp,
+      sessionIat: iat,
       jti: randomUUID(),
     }, { expiresIn: '30s' });
   }
@@ -182,5 +238,89 @@ export class AuthService {
       console.error('Update profile error:', error);
       throw new InternalServerErrorException('Something went wrong!');
     }
+  }
+
+  async verifyEmail(dto: VerifyEmailDto) {
+    try {
+      const { userId } = await this.tokens.consume(dto.token, 'VERIFY_EMAIL');
+      await this.prisma.user.updateMany({
+        where: { id: userId, emailVerifiedAt: null },
+        data: { emailVerifiedAt: new Date() },
+      });
+      return { message: 'Your email has been verified.' };
+    } catch (error) {
+      // Opening the same link twice (or in a second tab) is harmless.
+      if (
+        error instanceof BadRequestException &&
+        (await this.tokens.isUsedVerificationLinkOfVerifiedUser(dto.token))
+      ) {
+        return { message: 'Your email is already verified.' };
+      }
+      throw error;
+    }
+  }
+
+  async resendVerification(userId: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, fullname: true, emailVerifiedAt: true },
+    });
+    if (!user) throw new UnauthorizedException('User not found!');
+    if (user.emailVerifiedAt) return { message: 'Your email is already verified.' };
+    const allowed = await this.limits.allow(
+      'mail:verify', String(user.id), EMAIL_LIMIT_PER_HOUR, 60 * 60 * 1000
+    );
+    if (!allowed) {
+      throw new HttpException(
+        'Too many emails requested. Please try again in an hour.', 429
+      );
+    }
+    this.inBackground('verification', () => this.sendVerificationEmail(user));
+    return { message: 'Verification email sent. Please check your inbox.' };
+  }
+
+  /** Always answers the same way, so nobody can find out which emails are registered. */
+  forgotPassword(email: string) {
+    this.inBackground('password reset', async () => {
+      const user = await this.prisma.user.findUnique({
+        where: { email },
+        select: { id: true, email: true, fullname: true },
+      });
+      if (!user) return;
+      const allowed = await this.limits.allow(
+        'mail:reset', email, EMAIL_LIMIT_PER_HOUR, 60 * 60 * 1000
+      );
+      if (!allowed) return;
+      const token = await this.tokens.issue(user.id, 'RESET_PASSWORD');
+      this.mail.queuePasswordReset(user.email, user.fullname, this.linkFor('reset-password', token));
+    });
+    return { message: FORGOT_PASSWORD_MESSAGE };
+  }
+
+  async resetPassword(dto: ResetPasswordDto) {
+    const { userId } = await this.tokens.consume(dto.token, 'RESET_PASSWORD');
+    const password = await bcrypt.hash(dto.password, 10);
+    const now = new Date();
+    try {
+      await this.prisma.$transaction([
+        // Sessions issued before this moment stop working (see AccountAccessService.requireActive).
+        this.prisma.user.update({
+          where: { id: userId },
+          data: { password, passwordChangedAt: now },
+        }),
+        // Clicking a link sent to the address proves the user owns it.
+        this.prisma.user.updateMany({
+          where: { id: userId, emailVerifiedAt: null },
+          data: { emailVerifiedAt: now },
+        }),
+        this.prisma.emailToken.deleteMany({ where: { userId, kind: 'RESET_PASSWORD' } }),
+      ]);
+    } catch (error) {
+      this.logger.error('Reset password error.');
+      throw new InternalServerErrorException('Something went wrong!');
+    }
+    // Disconnect live sockets of the old sessions straight away.
+    this.access.events.emit('sessions-revoked', { userId });
+    return { message: 'Your password has been changed. Please log in.' };
   }
 }

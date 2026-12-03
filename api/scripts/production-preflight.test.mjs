@@ -10,6 +10,10 @@ const valid = {
   TURN_URLS: 'turn:relay.example.com:3478,turns:relay.example.com:5349',
   TURN_SECRET: 'turn-secret-at-least-twenty-four-characters',
   NEXT_PUBLIC_SOCKET_URL: 'https://socket.example.com',
+  MAIL_HOST: 'smtp-relay.brevo.com',
+  MAIL_USER: 'smtp-login@example.com',
+  MAIL_PASS: 'smtp-key-from-provider',
+  MAIL_FROM: 'Debate <no-reply@debate.example.com>',
 };
 
 test('ready production config passes without revealing secrets', () => {
@@ -37,4 +41,14 @@ test('warns when TLS TURN relay is unavailable but does not fabricate a connecti
   const result = assessProductionEnvironment({ ...valid, TURN_URLS: 'turn:relay.example.com:3478' });
   assert.deepEqual(result.errors, []);
   assert.ok(result.warnings.some(w => w.includes('TLS relay')));
+});
+
+test('fails closed when email settings are missing or verification is switched off', () => {
+  const missing = assessProductionEnvironment({ ...valid, MAIL_HOST: '', MAIL_PASS: '' });
+  assert.ok(missing.errors.some(x => x.includes('MAIL_HOST')));
+  assert.ok(missing.errors.some(x => x.includes('MAIL_PASS')));
+  const off = assessProductionEnvironment({ ...valid, EMAIL_VERIFICATION_REQUIRED: 'false', MAIL_TRANSPORT: 'memory' });
+  assert.ok(off.errors.some(x => x.includes('EMAIL_VERIFICATION_REQUIRED')));
+  assert.ok(off.errors.some(x => x.includes('MAIL_TRANSPORT')));
+  assert.equal(JSON.stringify(missing).includes(valid.MAIL_PASS), false);
 });
