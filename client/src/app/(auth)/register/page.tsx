@@ -80,9 +80,13 @@ export default function SignUpPage() {
 
     try {
       setLoading(true);
-      const res = await api.post('/auth/register', { ...form, ...consent });
+      const res = await api.post<{ verificationEmailSent?: boolean }>('/auth/register', { ...form, ...consent });
       if (res.status === 200 || res.status === 201) {
-        toast.success('Account created! Check your email to confirm your address.');
+        toast.success(
+          res.data?.verificationEmailSent === false
+            ? 'Account created! You can log in now.'
+            : 'Account created! Check your email to confirm your address.'
+        );
         router.push('/login');
       }
     } catch (error) {

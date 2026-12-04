@@ -47,3 +47,12 @@ it('stays hidden for verified users, guests, while loading and on the link pages
     expect(container.innerHTML).toBe('');
   }
 });
+
+it('stays hidden when the platform runs with email verification switched off', () => {
+  mocks.auth = {
+    user: { ...user(null), emailVerificationRequired: false },
+    loading: false,
+  };
+  const { container } = render(<VerifyEmailBanner />);
+  expect(container.innerHTML).toBe('');
+});

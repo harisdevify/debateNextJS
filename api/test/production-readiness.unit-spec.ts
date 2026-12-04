@@ -36,10 +36,20 @@ describe('production environment hardening', () => {
     [{ ...valid, MAIL_PORT: '99999' }, 'MAIL_PORT'],
     [{ ...valid, MAIL_TRANSPORT: 'memory' }, 'tests only'],
     [{ ...valid, MAIL_TRANSPORT: 'pigeon' }, 'MAIL_TRANSPORT'],
-    [{ ...valid, EMAIL_VERIFICATION_REQUIRED: 'false' }, 'must not be "false" in production'],
+    [{ ...valid, MAIL_TRANSPORT: 'disabled' }, 'needs EMAIL_VERIFICATION_REQUIRED=false'],
+    [{ ...valid, EMAIL_VERIFICATION_REQUIRED: 'false', MAIL_PASS: '' }, 'MAIL_PASS is required'],
     [{ ...valid, EMAIL_VERIFICATION_REQUIRED: 'maybe' }, 'EMAIL_VERIFICATION_REQUIRED'],
   ])('rejects unsafe production configuration', (config, phrase) => {
     expect(() => validateEnv(config)).toThrow(phrase);
+  });
+
+  it('allows production with email switched off and no MAIL settings', () => {
+    const { MAIL_HOST, MAIL_USER, MAIL_PASS, MAIL_FROM, ...rest } = valid as Record<string, unknown>;
+    void MAIL_HOST; void MAIL_USER; void MAIL_PASS; void MAIL_FROM;
+    expect(() => validateEnv({ ...rest, EMAIL_VERIFICATION_REQUIRED: 'false' })).not.toThrow();
+    expect(() =>
+      validateEnv({ ...rest, EMAIL_VERIFICATION_REQUIRED: 'false', MAIL_TRANSPORT: 'disabled' })
+    ).not.toThrow();
   });
 
   it('allows local HTTP development without requiring TURN', () => {

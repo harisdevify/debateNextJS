@@ -15,7 +15,15 @@ export default function VerifyEmailBanner() {
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(false);
 
-  if (loading || !user || user.emailVerifiedAt || HIDDEN_ON.includes(pathname)) return null;
+  if (
+    loading ||
+    !user ||
+    user.emailVerifiedAt ||
+    user.emailVerificationRequired === false ||
+    HIDDEN_ON.includes(pathname)
+  ) {
+    return null;
+  }
 
   const resend = async () => {
     try {

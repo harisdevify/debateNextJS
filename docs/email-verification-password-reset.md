@@ -3,6 +3,26 @@
 Users must confirm their email address before they can join a debate, and can
 reset a forgotten password by email.
 
+## Running without email (no domain yet)
+
+Email is optional. To run the platform **without any email setup**, set these
+on the API server and nothing else (no `MAIL_*` needed):
+
+```
+EMAIL_VERIFICATION_REQUIRED=false
+MAIL_TRANSPORT=disabled        # optional; also the default in production when MAIL_HOST is empty
+```
+
+Effects: nobody is asked to verify their email, registration sends nothing,
+the "confirm your email" banner is hidden, and "Forgot password" / "Resend
+email" answer *not available* (HTTP 503) instead of failing silently. The API
+logs `Email is OFF` once at startup. Setting only some `MAIL_*` values (for
+example a host without a password) is still rejected as a likely mistake.
+
+To turn email on later, fill in the `MAIL_*` values below and set
+`EMAIL_VERIFICATION_REQUIRED=true`. Accounts created while it was off have no
+verified email; use the SQL further down to mark them verified.
+
 ## How it works
 
 | Step | What happens |

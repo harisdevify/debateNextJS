@@ -36,14 +36,23 @@ export function assessProductionEnvironment(env) {
       warnings.push('No turns: TLS relay URI configured; confirm UDP/TCP reachability on restrictive networks');
     }
   }
-  for (const name of ['MAIL_HOST', 'MAIL_USER', 'MAIL_PASS', 'MAIL_FROM']) {
-    if (!(env[name] || '').trim()) errors.push(`${name} is required so verification and reset emails can be sent`);
+  const verificationRequired = (env.EMAIL_VERIFICATION_REQUIRED || 'true').trim().toLowerCase() !== 'false';
+  const mailTransport = (env.MAIL_TRANSPORT || '').trim().toLowerCase();
+  const mailVars = ['MAIL_HOST', 'MAIL_USER', 'MAIL_PASS'];
+  const partlyConfigured = mailVars.some(name => (env[name] || '').trim());
+  if (verificationRequired || partlyConfigured) {
+    for (const name of [...mailVars, 'MAIL_FROM']) {
+      if (!(env[name] || '').trim()) errors.push(`${name} is required so verification and reset emails can be sent`);
+    }
   }
-  if ((env.EMAIL_VERIFICATION_REQUIRED || 'true').trim().toLowerCase() === 'false') {
-    errors.push('EMAIL_VERIFICATION_REQUIRED must not be false in production');
+  if (verificationRequired && mailTransport === 'disabled') {
+    errors.push('MAIL_TRANSPORT=disabled needs EMAIL_VERIFICATION_REQUIRED=false');
   }
-  if ((env.MAIL_TRANSPORT || '').trim().toLowerCase() === 'memory') {
+  if (mailTransport === 'memory') {
     errors.push('MAIL_TRANSPORT=memory sends nothing; remove it in production');
+  }
+  if (!verificationRequired && !partlyConfigured) {
+    warnings.push('Email is OFF: no verification or password-reset emails (set MAIL_* and EMAIL_VERIFICATION_REQUIRED=true to enable)');
   }
   if (env.API_PROXY_TARGET) {
     try {

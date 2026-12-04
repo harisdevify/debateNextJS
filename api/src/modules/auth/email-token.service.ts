@@ -36,15 +36,19 @@ export class EmailTokenService {
   }
 
   /** Marks a valid, unused, unexpired token as used. Atomic: two requests cannot both succeed. */
-  async consume(token: string, kind: EmailTokenKind): Promise<{ userId: number }> {
+  async consume(
+    token: string,
+    kind: EmailTokenKind,
+    db: Pick<PrismaService, 'emailToken'> = this.prisma
+  ): Promise<{ userId: number }> {
     const tokenHash = hashToken(token);
     const now = new Date();
-    const result = await this.prisma.emailToken.updateMany({
+    const result = await db.emailToken.updateMany({
       where: { tokenHash, kind, usedAt: null, expiresAt: { gt: now } },
       data: { usedAt: now },
     });
     if (result.count !== 1) throw new BadRequestException(INVALID_LINK_MESSAGE);
-    const row = await this.prisma.emailToken.findUniqueOrThrow({
+    const row = await db.emailToken.findUniqueOrThrow({
       where: { tokenHash },
       select: { userId: true },
     });

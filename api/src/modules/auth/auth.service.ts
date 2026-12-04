@@ -6,6 +6,7 @@ import {
   InternalServerErrorException,
   Logger,
   OnModuleDestroy,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -23,6 +24,7 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { VerifyEmailDto } from './dto/verify-email.dto';
 import { EmailTokenService } from './email-token.service';
+import { emailVerificationRequired } from './email-verification.policy';
 
 const publicUserSelect = {
   role: true,
@@ -39,6 +41,8 @@ const publicUserSelect = {
 
 export const FORGOT_PASSWORD_MESSAGE =
   'If an account exists for that email, we sent a link to reset the password.';
+export const EMAIL_UNAVAILABLE_MESSAGE =
+  'Email is not available on this platform yet, so this cannot be done right now. Please contact support.';
 const EMAIL_LIMIT_PER_HOUR = 3;
 
 function isPrismaError(error: unknown, code: string): boolean {
@@ -72,6 +76,14 @@ export class AuthService implements OnModuleDestroy {
 
   async onModuleDestroy() {
     await this.idle();
+  }
+
+  /**
+   * Tells the frontend whether to ask for email verification. False when the
+   * platform runs with verification switched off (see EMAIL_VERIFICATION_REQUIRED).
+   */
+  private withEmailState<T extends object>(user: T) {
+    return { ...user, emailVerificationRequired: emailVerificationRequired() };
   }
 
   /**
@@ -118,8 +130,11 @@ export class AuthService implements OnModuleDestroy {
         },
       });
 
-      this.inBackground('verification', () => this.sendVerificationEmail(created));
-      return { message: 'Account created successfully!' };
+      const verificationEmailSent = this.mail.enabled;
+      if (verificationEmailSent) {
+        this.inBackground('verification', () => this.sendVerificationEmail(created));
+      }
+      return { message: 'Account created successfully!', verificationEmailSent };
     } catch (error) {
       // unique constraint on email: an expected outcome, not a server error
       if (isPrismaError(error, 'P2002')) {
@@ -195,18 +210,18 @@ export class AuthService implements OnModuleDestroy {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       select: { createdAt: true },
     });
-    return { ...user, lastWarningAt: warning?.createdAt ?? null };
+    return this.withEmailState({ ...user, lastWarningAt: warning?.createdAt ?? null });
   }
 
   /** For accounts created before the rules existed (or any future rules update). */
   async acceptRules(userId: number, _dto: AcceptRulesDto) {
     const now = new Date();
     try {
-      return await this.prisma.user.update({
+      return this.withEmailState(await this.prisma.user.update({
         where: { id: userId },
         data: { acceptedRulesAt: now, ageConfirmedAt: now },
         select: publicUserSelect,
-      });
+      }));
     } catch (error) {
       if (isPrismaError(error, 'P2025')) {
         throw new UnauthorizedException('User not found!');
@@ -219,7 +234,7 @@ export class AuthService implements OnModuleDestroy {
 
   async updateMe(userId: number, dto: UpdateProfileDto) {
     try {
-      return await this.prisma.user.update({
+      return this.withEmailState(await this.prisma.user.update({
         where: { id: userId },
         data: {
           fullname: dto.fullname,
@@ -228,7 +243,7 @@ export class AuthService implements OnModuleDestroy {
           country: dto.country,
         },
         select: publicUserSelect,
-      });
+      }));
     } catch (error) {
       // record not found: the account was deleted while the token was valid
       if (isPrismaError(error, 'P2025')) {
@@ -242,10 +257,14 @@ export class AuthService implements OnModuleDestroy {
 
   async verifyEmail(dto: VerifyEmailDto) {
     try {
-      const { userId } = await this.tokens.consume(dto.token, 'VERIFY_EMAIL');
-      await this.prisma.user.updateMany({
-        where: { id: userId, emailVerifiedAt: null },
-        data: { emailVerifiedAt: new Date() },
+      // One transaction: a parallel request using the same link must never see
+      // "link used" while the account is still unverified.
+      await this.prisma.$transaction(async (tx) => {
+        const { userId } = await this.tokens.consume(dto.token, 'VERIFY_EMAIL', tx);
+        await tx.user.updateMany({
+          where: { id: userId, emailVerifiedAt: null },
+          data: { emailVerifiedAt: new Date() },
+        });
       });
       return { message: 'Your email has been verified.' };
     } catch (error) {
@@ -267,6 +286,7 @@ export class AuthService implements OnModuleDestroy {
     });
     if (!user) throw new UnauthorizedException('User not found!');
     if (user.emailVerifiedAt) return { message: 'Your email is already verified.' };
+    if (!this.mail.enabled) throw new ServiceUnavailableException(EMAIL_UNAVAILABLE_MESSAGE);
     const allowed = await this.limits.allow(
       'mail:verify', String(user.id), EMAIL_LIMIT_PER_HOUR, 60 * 60 * 1000
     );
@@ -281,6 +301,8 @@ export class AuthService implements OnModuleDestroy {
 
   /** Always answers the same way, so nobody can find out which emails are registered. */
   forgotPassword(email: string) {
+    // Same answer for every address, so "not available" does not reveal accounts either.
+    if (!this.mail.enabled) throw new ServiceUnavailableException(EMAIL_UNAVAILABLE_MESSAGE);
     this.inBackground('password reset', async () => {
       const user = await this.prisma.user.findUnique({
         where: { email },
