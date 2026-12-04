@@ -56,8 +56,8 @@ export function validateEnv(config: Record<string, unknown>) {
 
   // Email (verification and password reset links).
   const mailTransport = String(config.MAIL_TRANSPORT ?? '').trim().toLowerCase();
-  if (mailTransport && !['smtp', 'memory'].includes(mailTransport)) {
-    errors.push('MAIL_TRANSPORT must be "smtp" or "memory"');
+  if (mailTransport && !['smtp', 'memory', 'disabled'].includes(mailTransport)) {
+    errors.push('MAIL_TRANSPORT must be "smtp", "memory" or "disabled"');
   }
   if (production && mailTransport === 'memory') {
     errors.push('MAIL_TRANSPORT=memory is for automated tests only, not production');
@@ -78,19 +78,24 @@ export function validateEnv(config: Record<string, unknown>) {
   ) {
     errors.push('MAIL_FROM must look like "Name <address@example.com>" or "address@example.com"');
   }
-  const verificationRequired = String(config.EMAIL_VERIFICATION_REQUIRED ?? 'true')
-    .trim()
-    .toLowerCase();
-  if (!['true', 'false'].includes(verificationRequired)) {
+  const verificationRaw = String(config.EMAIL_VERIFICATION_REQUIRED ?? 'true').trim().toLowerCase();
+  if (!['true', 'false'].includes(verificationRaw)) {
     errors.push('EMAIL_VERIFICATION_REQUIRED must be "true" or "false"');
   }
   if (production) {
-    if (verificationRequired === 'false') {
-      errors.push('EMAIL_VERIFICATION_REQUIRED must not be "false" in production');
+    // Email is mandatory while verification is required. With EMAIL_VERIFICATION_REQUIRED=false
+    // it is optional ("email off"), but a half-filled SMTP setup is almost certainly a mistake.
+    const verificationRequired = verificationRaw !== 'false';
+    const mailVars = ['MAIL_HOST', 'MAIL_USER', 'MAIL_PASS'];
+    const partlyConfigured = mailVars.some((name) => String(config[name] ?? '').trim());
+    if (verificationRequired && mailTransport === 'disabled') {
+      errors.push('MAIL_TRANSPORT=disabled needs EMAIL_VERIFICATION_REQUIRED=false');
     }
-    for (const name of ['MAIL_HOST', 'MAIL_USER', 'MAIL_PASS', 'MAIL_FROM']) {
-      if (!String(config[name] ?? '').trim()) {
-        errors.push(`${name} is required in production (see docs/email-verification-password-reset.md)`);
+    if (verificationRequired || partlyConfigured) {
+      for (const name of [...mailVars, 'MAIL_FROM']) {
+        if (!String(config[name] ?? '').trim()) {
+          errors.push(`${name} is required in production (see docs/email-verification-password-reset.md)`);
+        }
       }
     }
   }

@@ -43,12 +43,26 @@ test('warns when TLS TURN relay is unavailable but does not fabricate a connecti
   assert.ok(result.warnings.some(w => w.includes('TLS relay')));
 });
 
-test('fails closed when email settings are missing or verification is switched off', () => {
+test('fails closed when email is required but settings are missing', () => {
   const missing = assessProductionEnvironment({ ...valid, MAIL_HOST: '', MAIL_PASS: '' });
   assert.ok(missing.errors.some(x => x.includes('MAIL_HOST')));
   assert.ok(missing.errors.some(x => x.includes('MAIL_PASS')));
-  const off = assessProductionEnvironment({ ...valid, EMAIL_VERIFICATION_REQUIRED: 'false', MAIL_TRANSPORT: 'memory' });
-  assert.ok(off.errors.some(x => x.includes('EMAIL_VERIFICATION_REQUIRED')));
-  assert.ok(off.errors.some(x => x.includes('MAIL_TRANSPORT')));
+  const memory = assessProductionEnvironment({ ...valid, MAIL_TRANSPORT: 'memory' });
+  assert.ok(memory.errors.some(x => x.includes('MAIL_TRANSPORT')));
+  const disabled = assessProductionEnvironment({ ...valid, MAIL_TRANSPORT: 'disabled' });
+  assert.ok(disabled.errors.some(x => x.includes('EMAIL_VERIFICATION_REQUIRED')));
   assert.equal(JSON.stringify(missing).includes(valid.MAIL_PASS), false);
+});
+
+test('allows running with email off, with a warning', () => {
+  const off = assessProductionEnvironment({
+    ...valid, EMAIL_VERIFICATION_REQUIRED: 'false', MAIL_TRANSPORT: 'disabled',
+    MAIL_HOST: '', MAIL_USER: '', MAIL_PASS: '', MAIL_FROM: '',
+  });
+  assert.deepEqual(off.errors, []);
+  assert.ok(off.warnings.some(x => x.includes('Email is OFF')));
+  const half = assessProductionEnvironment({
+    ...valid, EMAIL_VERIFICATION_REQUIRED: 'false', MAIL_PASS: '',
+  });
+  assert.ok(half.errors.some(x => x.includes('MAIL_PASS')));
 });

@@ -31,10 +31,30 @@ export class MailService implements OnModuleDestroy {
   /** Only filled when MAIL_TRANSPORT=memory. */
   readonly outbox: SentMail[] = [];
   private readonly memory: boolean;
+  /**
+   * False when the platform runs without email: MAIL_TRANSPORT=disabled, or
+   * production without MAIL_HOST. Nothing is sent and email-based features
+   * (verification, password reset) answer "not available".
+   */
+  readonly enabled: boolean;
 
   constructor(config: ConfigService) {
-    this.memory = String(config.get('MAIL_TRANSPORT') ?? '').toLowerCase() === 'memory';
+    const transportName = String(config.get('MAIL_TRANSPORT') ?? '').trim().toLowerCase();
+    this.memory = transportName === 'memory';
     this.from = String(config.get('MAIL_FROM') ?? '').trim() || 'Debate <no-reply@localhost>';
+    const production = String(config.get('NODE_ENV') ?? process.env.NODE_ENV) === 'production';
+    this.enabled =
+      transportName !== 'disabled' &&
+      (this.memory || !!String(config.get('MAIL_HOST') ?? '').trim() || !production);
+
+    if (!this.enabled) {
+      this.logger.warn(
+        'Email is OFF: no verification or password-reset emails will be sent. ' +
+          'Set the MAIL_* variables to turn it on (docs/email-verification-password-reset.md).'
+      );
+      this.transport = createTransport({ jsonTransport: true });
+      return;
+    }
 
     if (this.memory) {
       this.transport = createTransport({ jsonTransport: true });
@@ -78,6 +98,7 @@ export class MailService implements OnModuleDestroy {
    * mail server answers (and must not reveal whether an account exists).
    */
   queue(kind: 'verify-email' | 'reset-password', to: string, content: EmailContent): void {
+    if (!this.enabled) return;
     const job = this.send(to, content)
       .catch((error: unknown) => {
         const code = (error as { code?: string })?.code ?? 'UNKNOWN';

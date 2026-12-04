@@ -17,6 +17,8 @@ export interface User {
   ageConfirmedAt: string | null;
   /** null until the user opens the link we emailed them */
   emailVerifiedAt: string | null;
+  /** False when the platform runs with email verification switched off. */
+  emailVerificationRequired?: boolean;
 }
 
 /** Fields the profile form can change (PATCH /auth/me). */
